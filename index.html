@@ -362,6 +362,8 @@ section{scroll-margin-top:calc(var(--hdr) + 8px)}
 .rail h3{font-size:1.1rem;color:#fff;margin-bottom:1.1em}
 .rail ol{list-style:none;margin:0;padding:0;counter-reset:r;position:relative}
 .rail li{counter-increment:r;position:relative;padding:9px 0 9px 42px;margin:0;font-size:.95rem;color:#8FA6BE;transition:color .2s}
+.rail-step{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.rail-step:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:4px}
 .rail li::before{content:counter(r);position:absolute;left:0;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:1.5px solid #3A5675;font:600 .82rem/1 var(--f-body);transition:all .25s var(--ease);background:#0B2340;z-index:1}
 .rail li:not(:last-child)::after{content:"";position:absolute;left:14.5px;top:calc(50% + 15px);height:calc(100% - 30px);width:2px;background:#27425F}
 .rail li.done{color:#C7D6E6}
@@ -375,7 +377,12 @@ section{scroll-margin-top:calc(var(--hdr) + 8px)}
 @container fr (max-width:780px){
   .rail{padding:14px 20px;position:sticky;top:var(--hdr);z-index:6}
   .rail-in{position:static}
-  .rail h3,.rail ol{display:none}
+  .rail h3{display:none}
+  .rail ol{display:flex;gap:12px;overflow-x:auto;overscroll-behavior-x:contain;padding:2px 2px 8px;scrollbar-width:thin}
+  .rail li{flex:0 0 auto;padding:0;font-size:.8rem}
+  .rail li::before{position:static;transform:none;display:inline-grid;vertical-align:middle;width:28px;height:28px;margin-right:6px}
+  .rail li::after{display:none}
+  .rail-step{display:inline-flex;align-items:center;width:auto;min-height:32px}
   .rail .mini{display:block}
 }
 .body{--pad:clamp(20px,4vw,40px);padding:var(--pad);min-width:0}
@@ -1461,7 +1468,7 @@ function buildForm(role) {
   el.className = "formcard"; el.id = "form-" + role; el.hidden = true;
   const n = def.steps.length;
   el.innerHTML =
-    '<aside class="rail"><div class="rail-in"><h3>' + esc(def.name) + '</h3><ol>' + def.steps.map(s => "<li>" + esc(s.short) + "</li>").join("") + "</ol>" +
+    '<aside class="rail"><div class="rail-in"><h3>' + esc(def.name) + '</h3><ol>' + def.steps.map((s, i) => '<li><button type="button" class="rail-step" data-step="' + i + '" aria-label="Buka langkah ' + (i + 1) + ': ' + esc(s.title) + '">' + esc(s.short) + "</button></li>").join("") + "</ol>" +
     '<div class="mini"><span class="mini-t"></span><div class="bar"><i></i></div></div></div></aside>' +
     '<form class="body" novalidate autocomplete="on">' +
     (CONFIG.ENDPOINT ? "" : '<div class="banner demo" role="note">Mode pratinjau: CONFIG.ENDPOINT masih kosong, jadi data tidak dikirim ke mana pun.</div>') +
@@ -1499,6 +1506,10 @@ function buildForm(role) {
       x.checked = b.dataset.cal === "all" ? true : (b.dataset.cal === "none" ? false : (d >= 1 && d <= 5));
     });
     const fe = b.closest(".field"); if (fe.classList.contains("bad")) validateField(fe, form, collect(form.f));
+  });
+  $(".rail ol", el).addEventListener("click", e => {
+    const b = e.target.closest("[data-step]");
+    if (b) go(form, Number(b.dataset.step));
   });
   $("[data-next]", el).addEventListener("click", () => next(form));
   $("[data-back]", el).addEventListener("click", () => go(form, form.cur - 1));
@@ -1540,7 +1551,12 @@ function applyConditions(form) {
 
 /* ---- validasi ---- */
 function validateField(fe, form, vals) {
-  const name = fe.dataset.name; if (!name || fe.hidden) return true;
+  const msg = fieldError(fe, form, vals);
+  setErr(fe, msg);
+  return !msg;
+}
+function fieldError(fe, form, vals) {
+  const name = fe.dataset.name; if (!name || fe.hidden) return "";
   const def = form.defs[name], v = vals[name], req = fe.hasAttribute("data-req");
   let msg = "";
   const empty = def.type === "check" || def.type === "calendar" ? !(v && v.length) : (def.type === "consent" ? !v : (v === undefined || v === ""));
@@ -1553,8 +1569,7 @@ function validateField(fe, form, vals) {
     if (n === null) msg = "Isi dengan angka.";
     else if (n < def.min || n > def.max) msg = "Isi antara " + def.min + " dan " + def.max + " " + def.unit + ".";
   }
-  setErr(fe, msg);
-  return !msg;
+  return msg;
 }
 function setErr(fe, msg) {
   fe.classList.toggle("bad", !!msg);
@@ -1566,13 +1581,21 @@ function validateStep(form, i) {
   $$(".field[data-name]", sec).forEach(fe => { if (!validateField(fe, form, vals)) bad.push(fe); });
   return bad;
 }
+function stepComplete(form, i) {
+  const sec = $('.step[data-i="' + i + '"]', form.f), vals = collect(form.f);
+  return $$(".field[data-name]", sec).every(fe => !fieldError(fe, form, vals));
+}
 
 /* ---- navigasi ---- */
 function go(form, i, silent) {
   const n = form.def.steps.length;
   i = Math.max(0, Math.min(n - 1, i)); form.cur = i;
   $$(".step", form.f).forEach(s => { s.hidden = Number(s.dataset.i) !== i; });
-  $$(".rail li", form.el).forEach((li, j) => { li.className = j < i ? "done" : (j === i ? "cur" : ""); if (j === i) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current"); });
+  $$(".rail li", form.el).forEach((li, j) => {
+    li.className = j === i ? "cur" : (j < i && stepComplete(form, j) ? "done" : "");
+    const b = $(".rail-step", li);
+    if (j === i) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+  });
   $(".mini-t", form.el).textContent = "Langkah " + (i + 1) + " dari " + n + " · " + form.def.steps[i].short;
   $(".bar i", form.el).style.width = ((i + 1) / n * 100) + "%";
   $("[data-back]", form.el).style.visibility = i === 0 ? "hidden" : "visible";
@@ -1586,12 +1609,6 @@ function go(form, i, silent) {
   }
 }
 function next(form) {
-  const bad = validateStep(form, form.cur);
-  if (bad.length) { const f = bad[0], inp = $("input:not([disabled]),select,textarea", f); (inp || f).focus({ preventScroll: false }); f.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
-  const vals = collect(form.f);
-  for (const a of form.def.after) {
-    if (a.at === form.cur) { const r = a.check(vals); if (r) return showStop(form, r); }
-  }
   go(form, form.cur + 1);
 }
 
